@@ -102,6 +102,7 @@ VERIFIED_SAFE_SUITES = [
     "test_production_security_hardening.py",
     "test_nginx_security_headers.py",
     "test_client_ip_resolution.py",
+    "test_nginx_rate_limiting.py",
 ]
 
 # 4. Explicit mapping of quarantined legacy test suites
