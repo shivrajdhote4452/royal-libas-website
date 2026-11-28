@@ -122,7 +122,7 @@ sudo bash /var/www/royal-libas-releases/current/deploy/install_nginx_config.sh
 **Step-by-step Execution Flow**:
 1. **Idempotence Check**: If the candidate and live files are byte-for-byte identical (`cmp -s`), skips installation and reload.
 2. **Isolated Validation**: Tests the candidate file in the isolated staging tree via `nginx -t -c`.
-3. **Exact Backup**: Creates an exact timestamped backup file (`royal-libas-domain.conf.bak-<YYYYMMDDHHMMSS>`) without wildcards.
+3. **Exact Backup**: Creates an exact timestamped backup file directly in the live configuration directory (`/etc/nginx/conf.d/royal-libas-domain.conf.bak-<YYYYMMDDHHMMSS>`) without wildcards.
 4. **Atomic Copy**: Copies candidate to `/etc/nginx/conf.d/royal-libas-domain.conf`.
 5. **Live Sanity Check**: Runs `nginx -t` on the live configuration tree.
 6. **Graceful Reload**: Runs `systemctl reload nginx`.
@@ -137,8 +137,7 @@ The installer outputs the exact recorded backup path upon execution. To roll bac
 # Example exact rollback command (use the exact backup path output during installation):
 EXACT_BACKUP="/etc/nginx/conf.d/royal-libas-domain.conf.bak-20261128192000"
 
-sudo cp -p "$EXACT_BACKUP" /etc/nginx/conf.d/royal-libas-domain.conf
-sudo nginx -t && sudo systemctl reload nginx
+sudo cp -p "$EXACT_BACKUP" /etc/nginx/conf.d/royal-libas-domain.conf && sudo nginx -t && sudo systemctl reload nginx
 ```
 *Note*: Never use wildcards (`.bak-*`) for restoration. Always specify the exact recorded backup file.
 

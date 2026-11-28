@@ -334,5 +334,84 @@ class TestNginxRateLimitingInstallerCompatibility(unittest.TestCase):
             self.assertIn("Skipping backup creation", res.stdout)
 
 
+class TestNginxDeploymentPathInvariantsAndDocs(unittest.TestCase):
+    """Static tests preventing path mismatches across installer, workflow, and documentation."""
+
+    @classmethod
+    def setUpClass(cls):
+        test_dir = Path(__file__).resolve().parent
+        cls.repo_root = test_dir.parent.parent
+        cls.installer_path = cls.repo_root / "deploy" / "install_nginx_config.sh"
+        cls.readme_path = cls.repo_root / "deploy" / "nginx" / "README.md"
+        cls.deploy_workflow_path = cls.repo_root / ".github" / "workflows" / "main.yml"
+
+        cls.installer_text = cls.installer_path.read_text(encoding="utf-8")
+        cls.readme_text = cls.readme_path.read_text(encoding="utf-8")
+        cls.workflow_text = cls.deploy_workflow_path.read_text(encoding="utf-8")
+
+    def test_installer_default_paths_and_invariants(self):
+        """Installer defaults must strictly use verified release path, conf.d live path, and no /var/backups."""
+        # CANDIDATE_PATH default must be in /var/www/royal-libas-releases/current/...
+        self.assertIn(
+            "/var/www/royal-libas-releases/current/deploy/nginx/royal-libas-domain.conf",
+            self.installer_text,
+            "Installer default CANDIDATE_PATH must point to /var/www/royal-libas-releases/current/deploy/nginx/royal-libas-domain.conf",
+        )
+        # Never use unverified /var/www/royal-libas/current
+        self.assertNotIn(
+            "/var/www/royal-libas/current",
+            self.installer_text,
+            "Installer must never refer to /var/www/royal-libas/current (must be /var/www/royal-libas-releases/current)",
+        )
+
+        # LIVE_PATH default must be /etc/nginx/conf.d/royal-libas-domain.conf
+        self.assertIn("/etc/nginx/conf.d/royal-libas-domain.conf", self.installer_text)
+
+        # BACKUP_DIR must default to $(dirname "$LIVE_PATH") (/etc/nginx/conf.d), NOT /var/backups/nginx
+        self.assertIn('BACKUP_DIR="${BACKUP_DIR:-$(dirname "$LIVE_PATH")}"', self.installer_text)
+        self.assertNotIn("/var/backups/nginx", self.installer_text)
+
+        # Exact backup filename format: royal-libas-domain.conf.bak-<YYYYMMDDHHMMSS>
+        self.assertIn(".bak-${EXACT_TIMESTAMP}", self.installer_text)
+        self.assertIn("date -u +%Y%m%d%H%M%S", self.installer_text)
+
+        # Rollback output must be exact, non-wildcard, and chained safely
+        self.assertIn(
+            'sudo cp -p \\"$EXACT_BACKUP_PATH\\" \\"$LIVE_PATH\\" && sudo nginx -t && sudo systemctl reload nginx',
+            self.installer_text,
+        )
+
+    def test_readme_deployment_instructions_match_installer(self):
+        """README documentation must strictly use verified release path and exact backup path format."""
+        # Activation command must use /var/www/royal-libas-releases/current/
+        self.assertIn(
+            "sudo bash /var/www/royal-libas-releases/current/deploy/install_nginx_config.sh",
+            self.readme_text,
+        )
+        # Must NOT mention /var/www/royal-libas/current (without -releases)
+        self.assertNotIn("/var/www/royal-libas/current", self.readme_text)
+
+        # Must NOT mention /var/backups/
+        self.assertNotIn("/var/backups/", self.readme_text)
+
+        # Must mention exact backup pattern /etc/nginx/conf.d/royal-libas-domain.conf.bak-
+        self.assertIn("/etc/nginx/conf.d/royal-libas-domain.conf.bak-", self.readme_text)
+
+        # Must explicitly warn against wildcard restoration
+        self.assertIn("Never use wildcards", self.readme_text)
+
+        # Rollback command must match installer
+        self.assertIn(
+            'sudo cp -p "$EXACT_BACKUP" /etc/nginx/conf.d/royal-libas-domain.conf && sudo nginx -t && sudo systemctl reload nginx',
+            self.readme_text,
+        )
+
+    def test_workflow_deploy_uses_verified_releases_path(self):
+        """GitHub Actions deploy workflow must use /var/www/royal-libas-releases/."""
+        self.assertIn("/var/www/royal-libas-releases/current", self.workflow_text)
+        self.assertIn("/var/www/royal-libas-releases/builds", self.workflow_text)
+        self.assertNotIn("/var/www/royal-libas/current", self.workflow_text)
+
+
 if __name__ == "__main__":
     unittest.main()
