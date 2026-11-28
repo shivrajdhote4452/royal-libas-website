@@ -13,14 +13,30 @@ Requirements Tested:
 8. API staff creation endpoint (/api/admin/staff) enforces the policy for authorized owners.
 """
 
+import atexit
 import os
+import shutil
+import sys
+import tempfile
 import unittest
-from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import StaticPool
 
-from app.database import Base, SessionLocal
+backend_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if backend_dir not in sys.path:
+    sys.path.insert(0, backend_dir)
+
+TEMP_TEST_DIR = tempfile.mkdtemp(prefix="rl_pwd_test_isolated_")
+TEMP_TEST_DB_PATH = os.path.join(TEMP_TEST_DIR, "isolated_test_pwd.db")
+os.environ["DATABASE_URL"] = f"sqlite:///{TEMP_TEST_DB_PATH.replace(os.sep, '/')}"
+os.environ["JWT_SECRET"] = "pwd-test-isolated-jwt-secret-royal-libas-32bytes!"
+
+def _cleanup_test_dir():
+    if os.path.exists(TEMP_TEST_DIR):
+        shutil.rmtree(TEMP_TEST_DIR, ignore_errors=True)
+
+atexit.register(_cleanup_test_dir)
+
+from fastapi.testclient import TestClient
+from app.database import Base, SessionLocal, engine
 from app.main import app
 from app.models import Admin
 from app.auth import (
@@ -164,6 +180,7 @@ class TestAdminStaffCreationApiPolicy(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
+        Base.metadata.create_all(bind=engine)
         cls.client = TestClient(app, base_url="http://127.0.0.1:8000")
         db = SessionLocal()
         try:
