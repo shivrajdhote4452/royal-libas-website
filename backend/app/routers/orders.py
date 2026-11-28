@@ -1,3 +1,4 @@
+import threading
 import time
 import uuid
 from datetime import datetime, timezone
@@ -5,6 +6,8 @@ from decimal import Decimal
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy.orm import Session, joinedload
+
+from app.client_ip import get_trusted_client_ip
 
 from app.database import get_db
 from app.models import Order, ReturnRequest, OrderItem
@@ -32,25 +35,51 @@ router = APIRouter(prefix="/orders", tags=["orders"])
 
 # In-memory rate limiter for public order lookups: client_ip -> list of timestamps
 _order_lookup_attempts: dict = {}
+_order_limiter_lock = threading.Lock()
 LOOKUP_WINDOW_SECONDS = 60
 LOOKUP_MAX_PER_WINDOW = 25  # Limit to 25 requests per minute per IP to prevent brute-force
+LOOKUP_MAX_TRACKED_IPS = 1000  # Bounded memory ceiling
+
+
+def _prune_order_lookup_attempts(now_ts: float):
+    """Bounded pruning of expired entries to prevent in-memory dictionary growth."""
+    window_start = now_ts - LOOKUP_WINDOW_SECONDS
+    expired_ips = [
+        ip for ip, timestamps in _order_lookup_attempts.items()
+        if not timestamps or timestamps[-1] <= window_start
+    ]
+    for ip in expired_ips:
+        _order_lookup_attempts.pop(ip, None)
+
+    # Hard ceiling defense against high-entropy IP enumeration
+    if len(_order_lookup_attempts) > LOOKUP_MAX_TRACKED_IPS:
+        sorted_ips = sorted(
+            _order_lookup_attempts.keys(),
+            key=lambda ip: _order_lookup_attempts[ip][-1] if _order_lookup_attempts[ip] else 0.0,
+        )
+        excess = len(_order_lookup_attempts) - LOOKUP_MAX_TRACKED_IPS
+        for ip in sorted_ips[:excess]:
+            _order_lookup_attempts.pop(ip, None)
 
 
 def enforce_lookup_rate_limit(request: Request):
     """Prevent automated enumeration or guessing of order codes."""
-    client_ip = request.client.host if request.client else "unknown"
+    client_ip = get_trusted_client_ip(request)
     now_ts = time.time()
     window_start = now_ts - LOOKUP_WINDOW_SECONDS
-    attempts = [t for t in _order_lookup_attempts.get(client_ip, []) if t > window_start]
-    attempts.append(now_ts)
-    _order_lookup_attempts[client_ip] = attempts
 
-    if len(attempts) > LOOKUP_MAX_PER_WINDOW:
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Too many lookup attempts. Please wait a minute before trying again.",
-            headers={"Retry-After": str(LOOKUP_WINDOW_SECONDS)},
-        )
+    with _order_limiter_lock:
+        attempts = [t for t in _order_lookup_attempts.get(client_ip, []) if t > window_start]
+        attempts.append(now_ts)
+        _order_lookup_attempts[client_ip] = attempts
+        _prune_order_lookup_attempts(now_ts)
+
+        if len(attempts) > LOOKUP_MAX_PER_WINDOW:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Too many lookup attempts. Please wait a minute before trying again.",
+                headers={"Retry-After": str(LOOKUP_WINDOW_SECONDS)},
+            )
 
 
 @router.post("", response_model=OrderResponse, status_code=status.HTTP_201_CREATED)

@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session, joinedload
 from sqlalchemy.exc import DBAPIError, OperationalError
 
 from app.auth import get_current_admin, verify_password, hash_password, create_access_token, require_roles
+from app.client_ip import get_trusted_client_ip
 from app.config import (
     is_shiprocket_configured,
     SHIPROCKET_PICKUP_LOCATION,
@@ -190,31 +191,57 @@ def log_activity(
 # ==========================================
 
 _login_failed_attempts: dict = {}
+_login_limiter_lock = threading.Lock()
 LOGIN_MAX_FAILED_ATTEMPTS = 5
 LOGIN_LOCKOUT_SECONDS = 300  # 5 minutes lockout
+LOGIN_MAX_TRACKED_KEYS = 1000  # Bounded memory ceiling
+
+
+def _prune_login_attempts(now_ts: float):
+    """Bounded pruning of expired entries to prevent in-memory dictionary growth."""
+    window_start = now_ts - LOGIN_LOCKOUT_SECONDS
+    expired_keys = [
+        k for k, timestamps in _login_failed_attempts.items()
+        if not timestamps or timestamps[-1] <= window_start
+    ]
+    for k in expired_keys:
+        _login_failed_attempts.pop(k, None)
+
+    # Hard ceiling defense against adversarial high-entropy email dictionary attacks
+    if len(_login_failed_attempts) > LOGIN_MAX_TRACKED_KEYS:
+        sorted_keys = sorted(
+            _login_failed_attempts.keys(),
+            key=lambda k: _login_failed_attempts[k][-1] if _login_failed_attempts[k] else 0.0,
+        )
+        excess = len(_login_failed_attempts) - LOGIN_MAX_TRACKED_KEYS
+        for k in sorted_keys[:excess]:
+            _login_failed_attempts.pop(k, None)
 
 
 @router.post("/login", response_model=TokenResponse)
 def admin_login(payload: AdminLogin, request: Request, db: Session = Depends(get_db)):
     """Authenticate admin and return JWT access token with brute-force rate limit protection."""
     now_ts = datetime.now().timestamp()
-    client_ip = request.client.host if request.client else "unknown"
+    client_ip = get_trusted_client_ip(request)
     rate_key = f"{client_ip}:{payload.email.lower().strip()}"
 
-    window_start = now_ts - LOGIN_LOCKOUT_SECONDS
-    recent_attempts = [t for t in _login_failed_attempts.get(rate_key, []) if t > window_start]
-    _login_failed_attempts[rate_key] = recent_attempts
+    with _login_limiter_lock:
+        window_start = now_ts - LOGIN_LOCKOUT_SECONDS
+        recent_attempts = [t for t in _login_failed_attempts.get(rate_key, []) if t > window_start]
+        _login_failed_attempts[rate_key] = recent_attempts
 
-    if len(recent_attempts) >= LOGIN_MAX_FAILED_ATTEMPTS:
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Too many failed login attempts. Account temporarily locked for 5 minutes for security. Please try again later.",
-            headers={"Retry-After": str(LOGIN_LOCKOUT_SECONDS)},
-        )
+        if len(recent_attempts) >= LOGIN_MAX_FAILED_ATTEMPTS:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Too many failed login attempts. Account temporarily locked for 5 minutes for security. Please try again later.",
+                headers={"Retry-After": str(LOGIN_LOCKOUT_SECONDS)},
+            )
 
     admin = db.query(Admin).filter(Admin.email == payload.email.lower().strip()).first()
     if not admin or not verify_password(payload.password, admin.password_hash):
-        _login_failed_attempts[rate_key].append(now_ts)
+        with _login_limiter_lock:
+            _login_failed_attempts.setdefault(rate_key, []).append(now_ts)
+            _prune_login_attempts(now_ts)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email or password",
@@ -227,8 +254,9 @@ def admin_login(payload: AdminLogin, request: Request, db: Session = Depends(get
             detail="Admin account is inactive. Please contact store owner.",
         )
 
-    if rate_key in _login_failed_attempts:
-        del _login_failed_attempts[rate_key]
+    with _login_limiter_lock:
+        if rate_key in _login_failed_attempts:
+            del _login_failed_attempts[rate_key]
 
     token = create_access_token(data={"sub": str(admin.id), "email": admin.email, "role": admin.role or "OWNER"})
     log_activity(db, admin, "ADMIN_LOGIN", "admin", admin.id, f"Successful login from {client_ip}")
