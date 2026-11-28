@@ -46,6 +46,12 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r backend/requirements.txt
 
+      - name: Advisory Python dependency security audit
+        continue-on-error: true
+        run: |
+          python -m pip install pip-audit
+          pip-audit -r backend/requirements.txt
+
       - name: Run isolated backend test suites
         env:
           TEST_POSTGRES_URL: postgresql+psycopg2://test_user:test_password@127.0.0.1:5432/royal_libas_test_db
@@ -81,6 +87,7 @@ jobs:
           python backend/tests/test_jwt_startup_guard.py
           python backend/tests/test_runner_safety_harness.py
           python backend/tests/test_admin_roles_and_permissions.py
+          python backend/tests/test_admin_password_policy.py
           python backend/run_all_tests.py
 
   frontend-build:
@@ -100,6 +107,12 @@ jobs:
         run: |
           cd frontend
           npm ci
+
+      - name: Advisory npm production dependency security audit
+        continue-on-error: true
+        run: |
+          cd frontend
+          npm audit --omit=dev || true
 
       - name: Build frontend
         run: |

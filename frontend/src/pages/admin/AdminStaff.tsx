@@ -126,8 +126,19 @@ export const AdminStaff: React.FC = () => {
   const handleCreateSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setCreateError(null);
-    if (!createEmail.trim() || !createPassword.trim()) {
+    if (!createEmail.trim() || !createPassword) {
       setCreateError('Email and password are required.');
+      return;
+    }
+
+    if (createPassword.length < 15) {
+      setCreateError('Password must be at least 15 characters long. Passphrases with spaces are supported.');
+      return;
+    }
+
+    const byteLen = new TextEncoder().encode(createPassword).length;
+    if (byteLen > 72) {
+      setCreateError('Password exceeds the 72-byte limit for bcrypt hashing. Please choose a shorter passphrase.');
       return;
     }
 
@@ -525,14 +536,27 @@ export const AdminStaff: React.FC = () => {
               </div>
 
               <div>
-                <label className="block font-semibold text-gray-700 mb-1">
-                  Secure Password <span className="text-rose-500">*</span>
-                </label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block font-semibold text-gray-700">
+                    Secure Password / Passphrase <span className="text-rose-500">*</span>
+                  </label>
+                  <span
+                    className={`text-[11px] font-mono ${
+                      createPassword.length >= 15 && new TextEncoder().encode(createPassword).length <= 72
+                        ? 'text-emerald-700 font-semibold'
+                        : createPassword.length > 0
+                        ? 'text-amber-700'
+                        : 'text-gray-400'
+                    }`}
+                  >
+                    {createPassword.length} chars ({new TextEncoder().encode(createPassword).length}/72 bytes)
+                  </span>
+                </div>
                 <div className="relative">
                   <input
                     type={showCreatePassword ? 'text' : 'password'}
                     required
-                    placeholder="••••••••••••"
+                    placeholder="Enter min. 15 characters passphrase or generated password"
                     value={createPassword}
                     onChange={(e) => setCreatePassword(e.target.value)}
                     className="w-full px-3 py-2 pr-10 border border-gray-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-[#5E1224]"
@@ -551,6 +575,9 @@ export const AdminStaff: React.FC = () => {
                     )}
                   </button>
                 </div>
+                <p className="mt-1 text-[11px] text-gray-500">
+                  Minimum 15 characters (max 72 bytes). Ordinary passphrases with spaces and password-manager generated passwords are fully supported.
+                </p>
               </div>
 
               <div className="pt-3 flex items-center justify-end gap-2">

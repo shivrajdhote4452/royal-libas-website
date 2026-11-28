@@ -12,7 +12,7 @@ Usage:
 import argparse
 import getpass
 import sys
-from app.auth import hash_password
+from app.auth import hash_password, validate_admin_password
 from app.database import SessionLocal, engine, Base
 from app.models import Admin
 
@@ -42,8 +42,10 @@ def main():
             print("Error: Passwords do not match.", file=sys.stderr)
             sys.exit(1)
 
-    if len(password) < 6:
-        print("Error: Password must be at least 6 characters long.", file=sys.stderr)
+    try:
+        validate_admin_password(password)
+    except ValueError as err:
+        print(f"Error: {err}", file=sys.stderr)
         sys.exit(1)
 
     db = SessionLocal()
