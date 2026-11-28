@@ -20,7 +20,7 @@ from sqlalchemy import func, or_, and_, text
 from sqlalchemy.orm import Session, joinedload
 from sqlalchemy.exc import DBAPIError, OperationalError
 
-from app.auth import get_current_admin, verify_password, hash_password, create_access_token, require_roles
+from app.auth import get_current_admin, verify_password, hash_password, create_access_token, require_roles, validate_admin_password
 from app.client_ip import get_trusted_client_ip
 from app.config import (
     is_shiprocket_configured,
@@ -5266,6 +5266,15 @@ def admin_create_staff(
         existing = db.query(Admin).filter(Admin.email == email_clean).first()
         if existing:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="An account with this email already exists.")
+
+        # Enforce admin password security policy on newly created staff
+        try:
+            validate_admin_password(payload.password)
+        except ValueError as err:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=str(err),
+            )
 
         new_admin = Admin(
             email=email_clean,

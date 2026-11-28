@@ -13,8 +13,90 @@ from app.models import Admin
 security = HTTPBearer(auto_error=False)
 
 
+MIN_ADMIN_PASSWORD_LENGTH = 15
+MAX_BCRYPT_PASSWORD_BYTES = 72
+
+# Offline blocklist of common or easily guessable passwords and known test placeholders
+OFFLINE_COMMON_PASSWORDS_BLOCKLIST = frozenset({
+    "123456789012345",
+    "1234567890123456",
+    "password1234567",
+    "password12345678",
+    "administrator123",
+    "adminpassword123",
+    "admin12345678901",
+    "royallibasadmin2026",
+    "royallibas1234567",
+    "royallibas2026admin",
+    "changeme12345678",
+    "correct horse battery staple",
+    "correcthorsebatterystaple",
+    "qwertyuiopasdfg",
+    "letmein12345678",
+    "welcome12345678",
+    "admin@royallibas",
+    "admin@royallibas.com",
+})
+
+
+def validate_admin_password(password: str) -> str:
+    """Validate that a newly created or updated admin/staff password adheres to policy.
+    
+    Invariants:
+    1. Single-factor security: Minimum 15 characters (passphrases with spaces supported).
+    2. Composition-neutral: Does NOT impose arbitrary uppercase/lowercase/number/symbol rules.
+    3. Bcrypt safety: Rejects passwords whose UTF-8 byte length exceeds 72 bytes before hashing,
+       preventing silent truncation or hashing library exceptions.
+    4. Offline blocklist: Rejects a small offline blocklist of common/default passwords without external network calls.
+    5. Non-empty & printable: Rejects empty, whitespace-only, or unprintable strings.
+    
+    Raises:
+        ValueError: If password violates any security constraint.
+    Returns:
+        The validated password string unchanged.
+    """
+    if not isinstance(password, str):
+        raise ValueError("Password must be a valid string.")
+
+    if not password or not password.strip():
+        raise ValueError("Password cannot be empty or whitespace-only.")
+
+    if len(password) < MIN_ADMIN_PASSWORD_LENGTH:
+        raise ValueError(
+            f"Password must be at least {MIN_ADMIN_PASSWORD_LENGTH} characters long. "
+            "Passphrases with spaces and password-manager generated passwords are supported."
+        )
+
+    byte_len = len(password.encode("utf-8"))
+    if byte_len > MAX_BCRYPT_PASSWORD_BYTES:
+        raise ValueError(
+            f"Password exceeds the {MAX_BCRYPT_PASSWORD_BYTES}-byte limit for bcrypt hashing (current: {byte_len} bytes). "
+            "Please choose a shorter passphrase."
+        )
+
+    if not password.isprintable():
+        raise ValueError("Password contains invalid unprintable characters.")
+
+    normalized = password.strip().lower()
+    if normalized in OFFLINE_COMMON_PASSWORDS_BLOCKLIST:
+        raise ValueError("This password is too common or easily guessable. Please choose a more unique passphrase.")
+
+    # Prevent trivial repeated single-character strings (e.g. 'aaaaaaaaaaaaaaa')
+    if len(set(password)) < 4:
+        raise ValueError("Password is too repetitive. Please choose a more varied passphrase.")
+
+    return password
+
+
 def hash_password(password: str) -> str:
-    """Hash a plaintext password using bcrypt."""
+    """Hash a plaintext password using bcrypt.
+    
+    Rejects values exceeding bcrypt's 72-byte limit to prevent silent truncation.
+    """
+    if len(password.encode("utf-8")) > MAX_BCRYPT_PASSWORD_BYTES:
+        raise ValueError(
+            f"Password exceeds maximum bcrypt limit of {MAX_BCRYPT_PASSWORD_BYTES} bytes."
+        )
     salt = bcrypt.gensalt()
     return bcrypt.hashpw(password.encode("utf-8"), salt).decode("utf-8")
 
