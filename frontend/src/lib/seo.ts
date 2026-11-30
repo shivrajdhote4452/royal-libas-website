@@ -167,3 +167,108 @@ export function setMetaDescription(description: string): void {
   }
   twitterDesc.setAttribute('content', content);
 }
+
+const PRODUCT_JSONLD_ID = 'rl-product-jsonld';
+
+export interface ProductSeoInput {
+  name: string;
+  slug: string;
+  description?: string | null;
+  category?: string | null;
+  fabric?: string | null;
+  primary_image?: string | null;
+  images?: Array<{ url?: string | null; resource_type?: string | null }>;
+  variants?: Array<{
+    sku?: string | null;
+    selling_price?: string | number | null;
+    stock?: number | null;
+    is_active?: boolean | null;
+  }>;
+  min_price?: string | number | null;
+  total_stock?: number | null;
+}
+
+/**
+ * Injects or updates Schema.org Product + Offer JSON-LD for Google Rich Snippets and AI search.
+ */
+export function setProductStructuredData(product: ProductSeoInput, effectiveDescription: string): void {
+  if (typeof document === 'undefined') return;
+
+  const productUrl = `${CANONICAL_BASE}/product/${product.slug}`;
+  const imageUrls: string[] = [];
+  if (product.primary_image) {
+    imageUrls.push(product.primary_image);
+  }
+  if (product.images) {
+    for (const img of product.images) {
+      if (img.url && (!img.resource_type || img.resource_type === 'image') && !imageUrls.includes(img.url)) {
+        imageUrls.push(img.url);
+      }
+    }
+  }
+
+  const activeVariants = (product.variants || []).filter((v) => v.is_active !== false);
+  const prices = activeVariants
+    .map((v) => Number(v.selling_price))
+    .filter((p) => Number.isFinite(p) && p > 0);
+  const fallbackMin = Number(product.min_price);
+  const offerPrice = prices.length > 0 ? Math.min(...prices) : (Number.isFinite(fallbackMin) && fallbackMin > 0 ? fallbackMin : null);
+
+  const hasStock = activeVariants.some((v) => (v.stock ?? 0) > 0) || (product.total_stock ?? 0) > 0;
+  const firstSku = activeVariants.find((v) => v.sku)?.sku;
+
+  const schema: Record<string, any> = {
+    '@context': 'https://schema.org',
+    '@type': 'Product',
+    name: product.name,
+    description: effectiveDescription,
+    url: productUrl,
+    brand: {
+      '@type': 'Brand',
+      name: 'Royal Libas by Tanya',
+    },
+  };
+
+  if (imageUrls.length > 0) {
+    schema.image = imageUrls;
+  }
+  if (product.category) {
+    schema.category = product.category;
+  }
+  if (product.fabric) {
+    schema.material = product.fabric;
+  }
+  if (firstSku) {
+    schema.sku = firstSku;
+  }
+  if (offerPrice !== null) {
+    schema.offers = {
+      '@type': 'Offer',
+      url: productUrl,
+      priceCurrency: 'INR',
+      price: offerPrice.toFixed(2),
+      availability: hasStock ? 'https://schema.org/InStock' : 'https://schema.org/OutOfStock',
+      itemCondition: 'https://schema.org/NewCondition',
+    };
+  }
+
+  let scriptEl = document.getElementById(PRODUCT_JSONLD_ID) as HTMLScriptElement | null;
+  if (!scriptEl) {
+    scriptEl = document.createElement('script');
+    scriptEl.id = PRODUCT_JSONLD_ID;
+    scriptEl.type = 'application/ld+json';
+    document.head.appendChild(scriptEl);
+  }
+  scriptEl.textContent = JSON.stringify(schema);
+}
+
+/**
+ * Removes Product JSON-LD when navigating away from a product detail page.
+ */
+export function clearProductStructuredData(): void {
+  if (typeof document === 'undefined') return;
+  const existing = document.getElementById(PRODUCT_JSONLD_ID);
+  if (existing && existing.parentNode) {
+    existing.parentNode.removeChild(existing);
+  }
+}
