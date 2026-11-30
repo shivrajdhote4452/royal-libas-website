@@ -29,7 +29,7 @@ import { ProductCard } from '../components/ProductCard';
 import { ProductPlaceholder } from '../components/ProductPlaceholder';
 import { ProductGalleryVideo } from '../components/ProductGalleryVideo';
 import { useStoreSettings } from '../lib/settings';
-import { setCanonicalUrl, setPageTitle, setMetaDescription } from '../lib/seo';
+import { setCanonicalUrl, setPageTitle, setMetaDescription, setProductStructuredData, clearProductStructuredData } from '../lib/seo';
 
 const RECENTLY_VIEWED_KEY = 'royal_libas_recently_viewed';
 
@@ -87,6 +87,7 @@ export const ProductPage: React.FC = () => {
           setCanonicalUrl(`/product/${data.slug}`);
           const effectiveDesc = data.description?.trim() || `${data.name} — Handcrafted luxury ${data.category || 'ethnic wear'} by Royal Libas by Tanya, Jhansi.`;
           setMetaDescription(effectiveDesc);
+          setProductStructuredData(data, effectiveDesc);
           if (cleanId !== data.slug) {
             navigate(`/product/${data.slug}`, { replace: true });
           }
@@ -152,6 +153,7 @@ export const ProductPage: React.FC = () => {
 
     return () => {
       isMounted = false;
+      clearProductStructuredData();
     };
   }, [id]);
 
